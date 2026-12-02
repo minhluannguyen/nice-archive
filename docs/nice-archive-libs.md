@@ -37,6 +37,7 @@ It exports:
 | `standaloneVMGenerator` | Generates named standalone QEMU VM outputs under `standaloneVMs`. |
 | `oldKernelTestsGenerator` | Generates normal test outputs, then replaces selected machines with old-kernel VM builds. |
 | `oldKernelNixosTest` | Low-level compatibility helper used by `oldKernelTestsGenerator`. Can be used directly without the `nice-archive-lib`. |
+| `fetchGitWithSWH` | Fetches a git commit from its original remote, falling back to Software Heritage. See [`fetchGitWithSWH`](#fetchgitwithswh). |
 
 ## Generated test outputs
 
@@ -87,6 +88,7 @@ returning a NixOS module:
 , config
 , lib
 , modulesPath
+, nice-archive-lib
 , ...
 }:
 { pkgs, lib, ... }:
@@ -106,6 +108,7 @@ usual NixOS module argument set.
 | `isGraphics` | Whether the generated VM should use graphical QEMU output. For tests, it is `false` by default. |
 | `isOldKernelVM` | Whether the VM is being generated for old-kernel compatibility. |
 | `pkgs`, `config`, `lib`, `modulesPath` | NixOS module context values passed through by the template. |
+| `nice-archive-lib` | This library, the same exports as the flake input, with `fetchGitWithSWH` already given the VM's `pkgs`. |
 | `...` | Values provided through `extraArgs`. |
 
 The shared VM template adds a minimal baseline:
@@ -553,6 +556,102 @@ Interactive replacements need a guest SSH listener on vsock port 22. The
 wrapper expects `export startScripts` and each replaced interactive launch
 script to contain a `vhost-vsock-pci` device. The high-level generator
 installs the guest listener automatically.
+
+## `fetchGitWithSWH`
+
+Fetches one git commit as a fixed-output derivation. It tries the original
+remote first. If the remote is gone or no longer has the commit, it fetches the
+same commit from [Software Heritage](https://www.softwareheritage.org/) (SWH).
+No SWH identifier is needed: an SWH revision id is the git commit SHA-1.
+
+In a VM config, use the `nice-archive-lib` argument, where it already has the VM's `pkgs`:
+
+```nix
+{ pkgs, nice-archive-lib, ... }:
+let
+  src = nice-archive-lib.fetchGitWithSWH {
+    owner = "secdev";
+    repo = "scapy";
+    rev = "577ab1f3b2e1f81d1926a0b3dc7b5a0f085ebc1a";
+    hash = "sha256-lGXm7oLlvw8Tkn/oirCfvJpXP7P606jhNyiGf+S9ag8=";
+  };
+in
+{
+}
+```
+
+Outside a VM config, pass `pkgs` yourself:
+`nice-archive-lib.fetchGitWithSWH { inherit pkgs; owner = ...; ... }`.
+
+| Argument | Default | Meaning |
+| --- | --- | --- |
+| `owner`, `repo` | — | Repository on `domain`. Required unless `url` is set. |
+| `domain` | `"github.com"` | Forge host, for example `"gitlab.com"` or `"codeberg.org"`. |
+| `url` | `null` | Full origin URL. Overrides `owner`, `repo` and `domain`. |
+| `rev` | — | Full 40-character commit SHA. Tags and branch names are rejected. |
+| `hash` | — | SRI hash of the fetched tree. |
+| `name` | `"source"` | Store path name. |
+| `files` | `null` | Paths to keep, files or folders, relative to the repository root, for example `[ "poc/attack.sh" "patch" ]`. `null` keeps the whole tree. The hash covers only these paths. |
+| `requestSave` | `false` | When the commit is missing from SWH, ask SWH to archive the origin. The build still fails; rebuild once archiving has finished. |
+| `skipOrigin` | `false` | Skip the original remote and fetch from SWH only, with the same `owner`, `repo`, `rev` and `hash`. If SWH lacks the commit, the build fails without trying the remote. |
+| `swhTimeout` | `1800` | Seconds to wait for the SWH vault to prepare the tarball. |
+
+The fetch order is:
+
+1. The Nix binary cache, as for any fixed-output derivation.
+2. The original remote, with `git fetch` of `rev`.
+3. SWH, file by file: look up the revision, list its folders, then download
+   each file through the SWH API. With `files`, only the folders on the way
+   to the listed paths are listed. Each folder listing and each file is one
+   request.
+4. SWH vault: when that would take more than 50 requests, ask the vault for
+   the tree as a tarball, wait until it is ready, then download it. The
+   fetcher counts the requests before downloading anything, so a big tree
+   costs only a few listings before it switches. The limit is fixed in the
+   fetcher: PoC repositories and short `files` lists usually need 8 to 20
+   requests, and most target projects 130 or more.
+
+If SWH does not have the commit, the build fails and says so, and also
+requests a save when `requestSave = true`. If a path in `files` is not in the
+commit, the build fails at once without trying SWH, since SWH has the same
+tree.
+
+The result is the raw git tree of `rev`, or only the `files` paths in it,
+without `.git`. All paths produce the same files, so one `hash` covers them.
+Get it the usual way: set `hash = lib.fakeHash;`, build, and copy the hash
+from the mismatch error. Keep `files` small when you need a few files from a
+big repository: SWH then sends a few files instead of preparing a tarball of
+the whole tree. From the original remote the whole commit is still fetched,
+then trimmed.
+
+Things to know:
+
+- The hash is not always the same as for `pkgs.fetchFromGitHub`. That fetcher
+  downloads GitHub's `git archive` tarball, which applies `export-ignore` and
+  `export-subst` from `.gitattributes`. `fetchGitWithSWH` also ignores
+  `.gitattributes` line-ending rules (`eol`, `text`), so its hash can differ
+  from `pkgs.fetchgit` too. Recompute the hash when moving a case over.
+- Each step is logged with a `fetchGitWithSWH:` prefix, with `origin:` or
+  `swh:` for the source being tried. While SWH prepares a tarball, the log
+  shows the vault job id, its status and the time waited. `nix build` shows
+  only the latest line; use `nix build -L` to see them all, or `nix log` after
+  a failed build.
+- How long SWH keeps a finished tarball is not documented, so do not count on
+  it staying there. Once fetched, the tree stays in the local Nix store until
+  garbage collection, and a shared binary cache can keep it for others.
+- Submodules and Git LFS objects are not fetched. A submodule's path is
+  left out of the tree on both paths. Git would otherwise leave an empty
+  directory there and SWH a dangling symlink, which hash differently.
+- The SWH vault can take from seconds to hours to prepare a tree that nobody
+  has requested before. If `swhTimeout` runs out, rebuild later: the vault
+  keeps preparing it, and later builds pick up the result.
+- The SWH API allows anonymous clients 120 requests per hour. The fetcher
+  reads how many are left and keeps 20 for the vault, so fetching file by
+  file never uses them all. Waiting on the vault costs one request per check,
+  at most one every 2 minutes.
+- Files that SWH did not store (some very large ones) cannot be fetched one by
+  one; the fetcher then asks the vault.
+- A path in `files` must not go through a symlink or into a submodule.
 
 ## NixOS test-driver methods
 
