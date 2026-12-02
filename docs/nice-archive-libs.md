@@ -418,8 +418,8 @@ Use `oldKernelTestsGenerator` when the vulnerable or fixed scenario must boot
 one or more machines from an older nixpkgs revision, while still keeping the
 modern `testsGenerator` output shape.
 
-It first creates normal base outputs, then replaces one selected scenario with
-drivers patched by `oldKernelNixosTest`.
+It first creates normal base outputs, then replaces the old-kernel scenarios
+with drivers patched by `oldKernelNixosTest`.
 
 ### Syntax
 
@@ -435,13 +435,13 @@ nice-archive-lib.oldKernelTestsGenerator {
   testScriptPath = ./test.py;
 
   isVulnerable = true;
-  oldKernelVMNames = [ "server" ];
   enableOCR = false;
 
   VMs = {
     server = {
       configPath = ./vm-server.nix;
       variant = "package";
+      isOldKernel = true;
       oldKernelGraphics = false;
       oldKernelRestrictNetwork = null;
     };
@@ -460,19 +460,33 @@ When `isVulnerable = true`, the old-kernel driver replaces
 `test-interactive-vulnerable-true-${system}`. Set `isVulnerable = false` when
 the fixed scenario should use the old-kernel machines.
 
+To use old-kernel machines in both scenarios, pin `oldKernelNixpkgs` like a
+`system` VM's `nixpkgs`. `isVulnerable` is then ignored:
+
+```nix
+oldKernelNixpkgs = {
+  vulnerable = nixpkgs-vulnerable;
+  fixed = nixpkgs-fixed;
+};
+```
+
+The old-kernel VMs' configs are then only evaluated against the old nixpkgs:
+their modern base VMs, built only for QEMU launch wiring, get an empty config.
+With a single old-kernel scenario, the other scenario boots the modern VM, so
+the config must also work with `nixpkgs`.
+
 ### Arguments
 
 | Argument | Required | Default | Description |
 | --- | --- | --- | --- |
 | `nixpkgs` | Yes | — | Modern nixpkgs source for base outputs and non-old-kernel scenarios. |
-| `oldKernelNixpkgs` | Usually | `null` | Default old nixpkgs source for old-kernel machines. |
+| `oldKernelNixpkgs` | Usually | `null` | Default old nixpkgs source for old-kernel machines, or a `{ vulnerable; fixed; }` pinning. |
 | `title` | Yes | — | Test name prefix. |
 | `caseDir` | Yes | — | CVE directory. |
 | `testScriptPath` | Yes | — | Python NixOS test script. |
 | `VMs` | No | `{}` | VM definitions. |
 | `system` | No | `"x86_64-linux"` | Nix system. |
-| `isVulnerable` | No | `true` | Scenario replaced by old-kernel machines. |
-| `oldKernelVMNames` | No | `builtins.attrNames VMs` | VM names to rebuild from old nixpkgs. |
+| `isVulnerable` | No | `true` | Scenario replaced by old-kernel machines; ignored with a `{ vulnerable; fixed; }` pinning. |
 | `generateInteractiveTests` | No | `true` | Generate and patch `start-scenario-*` outputs. |
 | `enableOCR` | No | `false` | Enable OCR in the generated test driver. |
 
@@ -482,7 +496,8 @@ These fields are read in addition to the normal `testsGenerator` VM fields:
 
 | Field | Default | Description |
 | --- | --- | --- |
-| `oldKernelNixpkgs` | Top-level `oldKernelNixpkgs` | Per-VM old nixpkgs source. |
+| `isOldKernel` | `false` | Build this VM from old nixpkgs. At least one VM must set it. |
+| `oldKernelNixpkgs` | Top-level `oldKernelNixpkgs` | Per-VM old nixpkgs source or `{ vulnerable; fixed; }` pinning. |
 | `oldKernelGraphics` | `isGraphics`, otherwise `false` | Graphics value for the old-kernel VM build; `null` defers to the historical NixOS default. |
 | `oldKernelRestrictNetwork` | `null` | Network restriction value for the old-kernel VM build. |
 

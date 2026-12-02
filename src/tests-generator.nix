@@ -131,10 +131,7 @@ in
     "test-vulnerable-true-${system}" = vulnerableTest.driver;
     "test-vulnerable-false-${system}" = fixedTest.driver;
 
-    # Buildable test derivations: building these runs the VM test as part of
-    # the build, so a passing result is a cacheable store path. CI builds
-    # these (cache hit => no rerun); the `.driver` outputs above stay for
-    # `nix run` (live/interactive) via the CLI.
+    # Buildable test derivations: enable CI builds cache hit.
     "build-test-vulnerable-true-${system}" = vulnerableTest;
     "build-test-vulnerable-false-${system}" = fixedTest;
   }

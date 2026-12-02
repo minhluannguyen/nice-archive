@@ -80,7 +80,7 @@ jobs:
             # cache hit (hestia) substitutes the result without rerunning.
             nix build "$ref#build-test-vulnerable-true-x86_64-linux" --print-build-logs
           elif [ -f "$ref/flake.nix" ]; then
-            # Old-kernel cases expose only a runnable driver (not cacheable).
+            # Flakes without a build-test output expose only a runnable driver (not cacheable).
             nix run "$ref#test-vulnerable-true-x86_64-linux" --print-build-logs
           elif [ -f "$ref/default.nix" ]; then
             nix-build "$ref/default.nix" -A testVulnerableTrue

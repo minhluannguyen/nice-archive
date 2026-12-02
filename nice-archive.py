@@ -158,7 +158,6 @@ def render_recipe_files(
         output_args.append("nixpkgs-old")
         old_kernel_settings = [
             "      oldKernelNixpkgs = nixpkgs-old;",
-            "      oldKernelVMNames = [ " + " ".join(f'"{name}"' for name in old_kernel_machines) + " ];",
             f"      isVulnerable = {str(old_kernel_vulnerable).lower()};",
         ]
 
@@ -178,6 +177,7 @@ def render_recipe_files(
             ])
         if name in old_kernel_machines:
             vm_definitions.extend([
+                "          isOldKernel = true;",
                 "          oldKernelGraphics = false;",
                 "          oldKernelRestrictNetwork = null;",
             ])
