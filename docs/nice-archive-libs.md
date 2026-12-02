@@ -591,6 +591,7 @@ Outside a VM config, pass `pkgs` yourself:
 | `rev` | — | Full 40-character commit SHA. Tags and branch names are rejected. |
 | `hash` | — | SRI hash of the fetched tree. |
 | `name` | `"source"` | Store path name. |
+| `files` | `null` | Paths to keep, files or folders, relative to the repository root, for example `[ "poc/attack.sh" "patch" ]`. `null` keeps the whole tree. The hash covers only these paths. |
 | `requestSave` | `false` | When the commit is missing from SWH, ask SWH to archive the origin. The build still fails; rebuild once archiving has finished. |
 | `skipOrigin` | `false` | Skip the original remote and fetch from SWH only, with the same `owner`, `repo`, `rev` and `hash`. If SWH lacks the commit, the build fails without trying the remote. |
 | `swhTimeout` | `1800` | Seconds to wait for the SWH vault to prepare the tarball. |
@@ -599,13 +600,29 @@ The fetch order is:
 
 1. The Nix binary cache, as for any fixed-output derivation.
 2. The original remote, with `git fetch` of `rev`.
-3. SWH: look up the revision, ask the vault for its tree as a tarball, wait
-   until it is ready, then download it. If SWH does not have the commit, the
-   build fails and says so, and also requests a save when `requestSave = true`.
+3. SWH, file by file: look up the revision, list its folders, then download
+   each file through the SWH API. With `files`, only the folders on the way
+   to the listed paths are listed. Each folder listing and each file is one
+   request.
+4. SWH vault: when that would take more than 50 requests, ask the vault for
+   the tree as a tarball, wait until it is ready, then download it. The
+   fetcher counts the requests before downloading anything, so a big tree
+   costs only a few listings before it switches. The limit is fixed in the
+   fetcher: PoC repositories and short `files` lists usually need 8 to 20
+   requests, and most target projects 130 or more.
 
-The result is the raw git tree of `rev`, without `.git`. Both paths produce
-the same files, so one `hash` covers both. Get it the usual way: set
-`hash = lib.fakeHash;`, build, and copy the hash from the mismatch error.
+If SWH does not have the commit, the build fails and says so, and also
+requests a save when `requestSave = true`. If a path in `files` is not in the
+commit, the build fails at once without trying SWH, since SWH has the same
+tree.
+
+The result is the raw git tree of `rev`, or only the `files` paths in it,
+without `.git`. All paths produce the same files, so one `hash` covers them.
+Get it the usual way: set `hash = lib.fakeHash;`, build, and copy the hash
+from the mismatch error. Keep `files` small when you need a few files from a
+big repository: SWH then sends a few files instead of preparing a tarball of
+the whole tree. From the original remote the whole commit is still fetched,
+then trimmed.
 
 Things to know:
 
@@ -628,8 +645,13 @@ Things to know:
 - The SWH vault can take from seconds to hours to prepare a tree that nobody
   has requested before. If `swhTimeout` runs out, rebuild later: the vault
   keeps preparing it, and later builds pick up the result.
-- The SWH API allows anonymous clients 120 requests per hour, which is plenty
-  for normal builds.
+- The SWH API allows anonymous clients 120 requests per hour. The fetcher
+  reads how many are left and keeps 20 for the vault, so fetching file by
+  file never uses them all. Waiting on the vault costs one request per check,
+  at most one every 2 minutes.
+- Files that SWH did not store (some very large ones) cannot be fetched one by
+  one; the fetcher then asks the vault.
+- A path in `files` must not go through a symlink or into a submodule.
 
 ## NixOS test-driver methods
 

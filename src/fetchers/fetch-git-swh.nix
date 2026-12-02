@@ -15,6 +15,9 @@
 , rev
 , hash
 , name ? "source"
+  # Paths (files or folders) to keep, relative to the repository root.
+  # null keeps the whole tree.
+, files ? null
   # Ask SWH to archive the origin when the commit is missing there.
 , requestSave ? false
   # Skip the original remote and fetch from SWH only.
@@ -24,18 +27,38 @@
 }:
 
 let
+  inherit (pkgs) lib;
+
   originUrl =
     if url != null then url
     else if owner != null && repo != null then "https://${domain}/${owner}/${repo}"
     else throw "fetchGitWithSWH: set either `url`, or both `owner` and `repo`.";
 
   isCommitSha = builtins.match "[0-9a-f]{40}" rev != null;
+
+  # "poc/" and "poc" are the same folder.
+  normalize = path: lib.removeSuffix "/" path;
+  isBadPath = path:
+    !builtins.isString path
+    || lib.hasPrefix "/" path
+    || lib.hasInfix "\n" path
+    || lib.any (part: part == "" || part == "." || part == "..")
+      (lib.splitString "/" (normalize path));
+  badPaths = lib.filter isBadPath files;
+
+  fileList =
+    if files == null then ""
+    else if !builtins.isList files || files == [ ] then
+      throw "fetchGitWithSWH: `files` must be a non-empty list of paths, or null for the whole tree."
+    else if badPaths != [ ] then
+      throw "fetchGitWithSWH: `files` must hold paths relative to the repository root, without `.` or `..`; got ${builtins.toJSON badPaths}."
+    else lib.concatStringsSep "\n" (lib.unique (map normalize files));
 in
 if !isCommitSha then
   throw "fetchGitWithSWH: `rev` must be a full 40-character lowercase commit SHA, got \"${rev}\"."
 else
   pkgs.stdenvNoCC.mkDerivation {
-    inherit name rev requestSave skipOrigin swhTimeout;
+    inherit name rev fileList requestSave skipOrigin swhTimeout;
     url = originUrl;
 
     nativeBuildInputs = with pkgs; [ git curl jq gnutar gzip ];
