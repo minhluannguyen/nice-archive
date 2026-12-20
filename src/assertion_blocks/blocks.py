@@ -4,6 +4,10 @@ Assertion blocks for NixOS test framework.
 This module provides helper functions for NixOS test assertions.
 These functions assume they're running within a NixOS test environment
 where machine objects have methods like succeed(), execute(), wait_for_file(), etc.
+
+Most blocks take ``expected``: True (the default) asserts that the effect
+happened, False asserts that it did not. The file blocks use ``is_existing``
+for the same purpose. Negative checks are taken once, without waiting.
 """
 
 import inspect
@@ -23,40 +27,57 @@ def _with_timeout(method, *args, timeout):
     return method(*args)
 
 
+def _banner(name, expected):
+    print(f"ASSERTION BLOCK: {name} (expected={expected})")
+
+
 def assert_service_log_contains(
-    machine, check_message, unit, failed_message="", timeout=60
+    machine, check_message, unit, failed_message="", expected=True, timeout=60
 ):
-    """Check if a service's journalctl log contains a specific message."""
-    print("ASSERTION BLOCK: assert_service_log_contains")
-    failed_msg_display = (
-        f"Error checking journalctl logs for unit {unit}: {failed_message}"
-        if failed_message
-        else f"Failed to find '{check_message}' in the output"
+    """Check whether a service's journalctl log contains a specific message."""
+    _banner("assert_service_log_contains", expected)
+    journal = f"journalctl -u {shlex.quote(unit)} --no-pager"
+
+    if expected:
+        stdout = machine.wait_until_succeeds(
+            f"{journal} | grep -F -A 10 -B 10 -- {shlex.quote(check_message)}",
+            timeout=timeout,
+        )
+    else:
+        stdout = machine.succeed(journal, timeout=timeout)
+    print(stdout)
+
+    found = check_message in stdout
+    assert found == expected, failed_message or (
+        f"{'Did not find' if expected else 'Found unexpected'} "
+        f"'{check_message}' in the {unit} log"
     )
 
-    stdout = machine.wait_until_succeeds(
-        f'journalctl -u {unit} --no-pager | grep "{check_message}" -A 10 -B 10 --color',
-        timeout=timeout,
-    )
+
+def assert_root_privileges(machine, user, expected=True, timeout=60):
+    """Check whether a user has root privileges."""
+    _banner("assert_root_privileges", expected)
+    stdout = machine.succeed(f"su - {shlex.quote(user)} -c id", timeout=timeout)
     print(stdout)
-    assert f"{check_message}" in stdout, failed_msg_display
+
+    if expected:
+        assert "uid=0(" in stdout and "gid=0(" in stdout, (
+            f"User {user} does not have root privileges"
+        )
+    else:
+        assert "uid=0(" not in stdout, f"User {user} has root privileges"
 
 
-def assert_root_privileges(machine, user, timeout=90):
-    """Check if a user has root privileges."""
-    print("ASSERTION BLOCK: assert_root_privileges")
-    stdout = machine.succeed(f"su - {shlex.quote(user)} -c 'id'", timeout=timeout)
-    print(stdout)
-    assert (
-        (f"uid=0({user})" in stdout or "uid=0(root)" in stdout)
-        and "gid=0(root)" in stdout
-    ), f"User {user} does not have root privileges"
+def assert_screen_text(machine, text, expected=True, timeout=60):
+    """Check whether OCR can find text on the machine screen."""
+    _banner("assert_screen_text", expected)
 
-
-def assert_screen_text(machine, text, timeout=60):
-    """Check if OCR can find text on the machine screen."""
-    print("ASSERTION BLOCK: assert_screen_text")
-    _with_timeout(machine.wait_for_text, text, timeout=timeout)
+    if expected:
+        _with_timeout(machine.wait_for_text, text, timeout=timeout)
+    else:
+        screen = machine.get_screen_text()
+        print(screen)
+        assert text not in screen, f"Found unexpected text on screen: {text}"
 
 
 def assert_file_exists(machine, file_path, is_existing=True, timeout=90):
@@ -66,14 +87,15 @@ def assert_file_exists(machine, file_path, is_existing=True, timeout=90):
         f"{'present' if is_existing else 'absent'})"
     )
 
-    quoted_path = shlex.quote(file_path)
     if is_existing:
         _with_timeout(machine.wait_for_file, file_path, timeout=timeout)
     else:
-        machine.wait_until_succeeds(f"test ! -e {quoted_path}", timeout=timeout)
+        machine.wait_until_succeeds(
+            f"test ! -e {shlex.quote(file_path)}", timeout=timeout
+        )
 
 
-def assert_file_contains(machine, file_path, content, timeout=90, is_existing=True):
+def assert_file_contains(machine, file_path, content, is_existing=True, timeout=90):
     """Check whether an existing file contains or omits specific content."""
     print(
         f"ASSERTION BLOCK: assert_file_contains (expecting content to be "
@@ -83,55 +105,70 @@ def assert_file_contains(machine, file_path, content, timeout=90, is_existing=Tr
     _with_timeout(machine.wait_for_file, file_path, timeout=timeout)
     stdout = machine.succeed(f"cat {shlex.quote(file_path)}", timeout=timeout)
     print(stdout)
-    contains_content = f"{content}" in stdout
-    assert contains_content == is_existing, (
+
+    found = f"{content}" in stdout
+    assert found == is_existing, (
         f"File {file_path} "
         f"{'does not contain expected' if is_existing else 'contains unexpected'} "
         f"content: {content}"
     )
 
 
-def assert_file_size_equals(machine, file_path, expected_size, timeout=90):
-    """Check if a file has the expected size in bytes."""
-    print("ASSERTION BLOCK: assert_file_size_equals")
+def assert_file_size_equals(
+    machine, file_path, expected_size, expected=True, timeout=90
+):
+    """Check whether a file has the expected size in bytes."""
+    _banner("assert_file_size_equals", expected)
 
     _with_timeout(machine.wait_for_file, file_path, timeout=timeout)
-    stdout = machine.succeed(
-        f"stat -c%s {shlex.quote(file_path)}",
-        timeout=timeout,
-    )
+    stdout = machine.succeed(f"stat -c%s {shlex.quote(file_path)}", timeout=timeout)
     print(stdout)
+
     actual_size = int(stdout.strip())
-    assert actual_size == expected_size, (
-        f"File size of {file_path} is {actual_size}, expected {expected_size}"
+    assert (actual_size == expected_size) == expected, (
+        f"File size of {file_path} is {actual_size}, "
+        f"expected {'' if expected else 'anything but '}{expected_size}"
     )
 
 
-def assert_cpu_usage_high(machine, command, maximum_cpu_time_usage, timeout=90):
-    """Check if a command exceeds maximum CPU time usage."""
-    print("ASSERTION BLOCK: assert_cpu_usage_high")
-    res = machine.execute(
-        "prlimit --cpu=" + maximum_cpu_time_usage + " " + command,
-        timeout=timeout,
-    )
-    print(res)
-    assert res[0] in (152, 137), (
-        f"Maximum CPU time usage might not be exceeded; "
-        f"unexpected status {res[0]}: {res[1]}"
+def _assert_killed_by_limit(machine, limit, command, kill_statuses, expected, timeout):
+    status, output = machine.execute(f"prlimit {limit} {command}", timeout=timeout)
+    print((status, output))
+
+    killed = status in kill_statuses
+    assert killed == expected, (
+        f"Command {'was not' if expected else 'was'} killed by {limit}; "
+        f"status {status}: {output}"
     )
 
 
-def assert_memory_usage_high(machine, command, maximum_memory_usage, timeout=90):
-    """Check if a command exceeds maximum memory usage."""
-    print("ASSERTION BLOCK: assert_memory_usage_high")
-    res = machine.execute(
-        "prlimit --as=" + maximum_memory_usage + " " + command,
-        timeout=timeout,
+def assert_cpu_usage_high(
+    machine, command, maximum_cpu_time_usage, expected=True, timeout=90
+):
+    """Check whether a command exceeds maximum CPU time usage."""
+    _banner("assert_cpu_usage_high", expected)
+    _assert_killed_by_limit(
+        machine,
+        f"--cpu={maximum_cpu_time_usage}",
+        command,
+        (152, 137),
+        expected,
+        timeout,
     )
-    print(res)
-    assert res[0] in (27, 139), (
-        f"Maximum memory usage might not be exceeded; "
-        f"unexpected status {res[0]}: {res[1]}"
+
+
+def assert_memory_usage_high(
+    machine, command, maximum_memory_usage, expected=True, timeout=90
+):
+    """Check whether a command exceeds maximum memory usage."""
+    _banner("assert_memory_usage_high", expected)
+    _assert_killed_by_limit(
+        machine,
+        f"--as={maximum_memory_usage}",
+        command,
+        (27, 139),
+        expected,
+        timeout,
     )
 
 
@@ -145,17 +182,42 @@ def assert_exact_execution_time(
     for _ in range(repeats):
         start_time = time.time()
         machine.succeed(command, timeout=timeout)
-        end_time = time.time()
-        times.append(end_time - start_time)
+        times.append(time.time() - start_time)
 
     avg_time = sum(times) / len(times)
     print(f"Average execution time: {avg_time} seconds")
-    assert (
-        abs(avg_time - expected_time) <= tolerance
-    ), (
+    assert abs(avg_time - expected_time) <= tolerance, (
         f"Execution time {avg_time} not within expected range of "
         f"{expected_time} ± {tolerance} seconds"
     )
+
+
+def _find_core_dump(machine, unit_name, expected_signal, timeout):
+    """Return `coredumpctl info` of a dump matching unit and signal, or None."""
+    list_command = "coredumpctl list --no-pager --no-legend --json=short"
+    status, output = machine.execute(list_command, timeout=timeout)
+    print(output)
+    if status != 0:
+        # coredumpctl exits non-zero both on errors and when nothing is dumped.
+        _, error = machine.execute(f"{list_command} 2>&1", timeout=timeout)
+        assert "No coredumps found" in error, f"Error executing coredumpctl: {error}"
+        return None
+
+    signal = str(expected_signal).strip()
+    for item in json.loads(output):
+        if "pid" not in item:
+            continue
+        _, info = machine.execute(
+            f"coredumpctl info {item['pid']} --no-pager 2>/dev/null | head -n 20",
+            timeout=timeout,
+        )
+        print(info)
+        signal_matches = expected_signal is None or (
+            f"Signal: {signal}" in info or f"({signal})" in info
+        )
+        if f"Unit: {unit_name}" in info and signal_matches:
+            return info
+    return None
 
 
 def assert_core_dump_exists(
@@ -164,87 +226,36 @@ def assert_core_dump_exists(
     expected_signal=None,
     repeats=10,
     repeat_command="",
+    expected=True,
     timeout=90,
 ):
-    """Check if a core dump exists for a specific unit with expected signal."""
-    print("ASSERTION BLOCK: assert_core_dump_exists")
+    """Check whether a core dump exists for a specific unit with expected signal.
 
-    def _assert_core_dump_exists_internal(
-        machine, unit_name, expected_signal, repeats, repeat_command
-    ):
-        list_coredumpctl = machine.execute(
-            "coredumpctl list --no-pager --no-legend --json=short",
-            timeout=timeout,
-        )
-        print(list_coredumpctl[1])
-        if list_coredumpctl[0] != 0:
-            raise AssertionError(f"Error executing coredumpctl: {list_coredumpctl[1]}")
-        coredump_items = json.loads(list_coredumpctl[1])
+    With repeat_command, the command is run first and, when a dump is
+    expected, rerun between up to `repeats` checks.
+    """
+    _banner("assert_core_dump_exists", expected)
 
-        assert len(coredump_items) != 0, "No core dumps found on the machine"
+    if repeat_command:
+        print(f"Initial command to trigger the core dump: {repeat_command}")
+        machine.execute(repeat_command, timeout=timeout)
 
-        expected_signal_str = str(expected_signal).strip()
-        pid = None
-        dumped_info = None
-        for item in coredump_items:
-            if "pid" in item:
-                pid = item["pid"]
-                dumped_info = machine.execute(
-                    f"coredumpctl info {pid} --no-pager 2>/dev/null | head -n 20",
-                    timeout=timeout,
-                )
-                print(dumped_info[1])
-                signal_matches = expected_signal is None or (
-                    f"Signal: {expected_signal_str}" in dumped_info[1]
-                    or f"({expected_signal_str})" in dumped_info[1]
-                )
-                if f"Unit: {unit_name}" in dumped_info[1] and signal_matches:
-                    break
-                else:
-                    pid = None
+    attempts = repeats if expected and repeat_command else 1
+    for attempt in range(attempts):
+        print(f"Checking for core dump, attempt {attempt + 1}/{attempts}...")
+        info = _find_core_dump(machine, unit_name, expected_signal, timeout)
+        if info is not None or attempt + 1 == attempts:
+            break
+        print(f"Executing repeat command: {repeat_command}")
+        machine.execute(repeat_command, timeout=timeout)
+        time.sleep(5)
 
-        assert (
-            pid is not None
-        ), (
-            f"No core dumps found on the machine for unit {unit_name} "
-            f"with signal {expected_signal_str}"
-        )
-        signal_info = dumped_info[1].split("Signal:")[1].split("\n")[0].strip()
+    if info is not None and "Signal:" in info:
+        signal_info = info.split("Signal:")[1].split("\n")[0].strip()
         print(f"Core dump found for unit {unit_name} with signal {signal_info}")
 
-        return True
-
-    def _wait_for_core_dump(machine, unit_name, expected_signal, repeats, repeat_command):
-        if repeat_command:
-            print(f"Initial command to trigger the core dump: {repeat_command}")
-            machine.execute(repeat_command, timeout=timeout)
-            for attempt in range(repeats):
-                try:
-                    print(f"Checking for core dump, attempt {attempt + 1}/{repeats}...")
-                    _assert_core_dump_exists_internal(
-                        machine,
-                        unit_name,
-                        expected_signal,
-                        repeats,
-                        repeat_command,
-                    )
-                    return
-                except AssertionError as e:
-                    print(str(e))
-                    if repeat_command:
-                        print(f"Executing repeat command: {repeat_command}")
-                        machine.execute(repeat_command, timeout=timeout)
-                    time.sleep(5)
-        else:
-            _assert_core_dump_exists_internal(
-                machine, unit_name, expected_signal, repeats, repeat_command
-            )
-            return
-        assert (
-            False
-        ), (
-            f"Core dump with signal {expected_signal} for unit {unit_name} "
-            f"not found after {repeats} attempts"
-        )
-
-    _wait_for_core_dump(machine, unit_name, expected_signal, repeats, repeat_command)
+    assert (info is not None) == expected, (
+        f"{'No' if expected else 'Unexpected'} core dump found for unit "
+        f"{unit_name} with signal {expected_signal or 'any'} "
+        f"after {attempts} attempt(s)"
+    )

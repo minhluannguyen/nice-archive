@@ -595,21 +595,26 @@ Available helpers:
 
 | Helper | Purpose |
 | --- | --- |
-| `assert_service_log_contains(machine, check_message, unit, failed_message="", timeout=60)` | Wait for text in a systemd unit journal. |
-| `assert_root_privileges(machine, user, timeout=90)` | Check that a user has root UID and GID. |
-| `assert_screen_text(machine, text, timeout=60)` | Use OCR to wait for text on the VM screen. Requires `enableOCR = true`. |
+| `assert_service_log_contains(machine, check_message, unit, failed_message="", expected=True, timeout=60)` | Wait for text in a systemd unit journal, or check it is absent. |
+| `assert_root_privileges(machine, user, expected=True, timeout=60)` | Check that a user has root UID and GID, or does not have UID 0. |
+| `assert_screen_text(machine, text, expected=True, timeout=60)` | Use OCR to wait for text on the VM screen, or check it is absent. Requires `enableOCR = true`. |
 | `assert_file_exists(machine, file_path, is_existing=True, timeout=90)` | Check that a path exists or remains absent. |
-| `assert_file_contains(machine, file_path, content, timeout=90, is_existing=True)` | Check that an existing file contains or omits text. |
-| `assert_file_size_equals(machine, file_path, expected_size, timeout=90)` | Check exact file size in bytes. |
-| `assert_cpu_usage_high(machine, command, maximum_cpu_time_usage, timeout=90)` | Check that a command exceeds a CPU-time limit. |
-| `assert_memory_usage_high(machine, command, maximum_memory_usage, timeout=90)` | Check that a command exceeds an address-space limit. |
+| `assert_file_contains(machine, file_path, content, is_existing=True, timeout=90)` | Check that an existing file contains or omits text. |
+| `assert_file_size_equals(machine, file_path, expected_size, expected=True, timeout=90)` | Check that a file size in bytes equals, or differs from, `expected_size`. |
+| `assert_cpu_usage_high(machine, command, maximum_cpu_time_usage, expected=True, timeout=90)` | Check that a command is, or is not, killed by a CPU-time limit. |
+| `assert_memory_usage_high(machine, command, maximum_memory_usage, expected=True, timeout=90)` | Check that a command is, or is not, killed by an address-space limit. |
 | `assert_exact_execution_time(machine, command, expected_time, repeats=5, tolerance=0.5, timeout=90)` | Check average execution time within a tolerance. |
-| `assert_core_dump_exists(machine, unit_name="backdoor.service", expected_signal=None, repeats=10, repeat_command="", timeout=90)` | Find a matching systemd core dump. |
+| `assert_core_dump_exists(machine, unit_name="backdoor.service", expected_signal=None, repeats=10, repeat_command="", expected=True, timeout=90)` | Find a matching systemd core dump, or check there is none. |
 
-For `assert_file_contains`, `is_existing` describes whether the content should
-be present. The file itself must exist in both modes. Each helper passes its
-`timeout` to the underlying NixOS test-driver operation; the LLM workflow's
-hard command and test limits still apply independently.
+`expected=False` (or `is_existing=False` for the file helpers) asserts that the
+effect did not happen; use it in the fixed variant with the same helper the
+vulnerable variant uses. Negative checks of logs, screen text and core dumps
+are taken once without waiting, so run them after the trigger has finished.
+For `assert_file_contains`, the file itself must exist in both modes. For the
+CPU and memory helpers, `expected=False` only requires that the limit did not
+kill the command; assert its exit status separately when it matters. Each
+helper passes its `timeout` to the underlying NixOS test-driver operation; the
+LLM workflow's hard command and test limits still apply independently.
 
 ### Choosing assertion blocks by attack type
 
