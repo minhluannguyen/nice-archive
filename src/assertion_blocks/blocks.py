@@ -55,9 +55,19 @@ def assert_service_log_contains(
 
 
 def assert_root_privileges(machine, user, expected=True, timeout=60):
-    """Check whether a user has root privileges."""
+    """Check whether a user exists with root privileges.
+
+    The negative check passes when the user does not exist or is not UID 0.
+    """
     _banner("assert_root_privileges", expected)
-    stdout = machine.succeed(f"su - {shlex.quote(user)} -c id", timeout=timeout)
+    quoted_user = shlex.quote(user)
+    status, _ = machine.execute(f"id {quoted_user}", timeout=timeout)
+    if status != 0:
+        print(f"User {user} does not exist")
+        assert not expected, f"User {user} does not exist"
+        return
+
+    stdout = machine.succeed(f"su - {quoted_user} -c id", timeout=timeout)
     print(stdout)
 
     if expected:

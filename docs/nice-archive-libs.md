@@ -596,7 +596,7 @@ Available helpers:
 | Helper | Purpose |
 | --- | --- |
 | `assert_service_log_contains(machine, check_message, unit, failed_message="", expected=True, timeout=60)` | Wait for text in a systemd unit journal, or check it is absent. |
-| `assert_root_privileges(machine, user, expected=True, timeout=60)` | Check that a user has root UID and GID, or does not have UID 0. |
+| `assert_root_privileges(machine, user, expected=True, timeout=60)` | Check that a user exists with root UID and GID, or that it does not exist or is not UID 0. |
 | `assert_screen_text(machine, text, expected=True, timeout=60)` | Use OCR to wait for text on the VM screen, or check it is absent. Requires `enableOCR = true`. |
 | `assert_file_exists(machine, file_path, is_existing=True, timeout=90)` | Check that a path exists or remains absent. |
 | `assert_file_contains(machine, file_path, content, is_existing=True, timeout=90)` | Check that an existing file contains or omits text. |
