@@ -92,8 +92,8 @@ in
       sshBackdoorConfig
     ]
     ++
-    lib.optionals (!isTest || (isOldKernelVM && isScenario)) [
-      "${modulesPath}/virtualisation/qemu-vm.nix"
+    lib.optionals (!isTest || (isOldKernelVM)) [
+      (modulesPath + "/virtualisation/qemu-vm.nix")
     ]
     ++ 
     [
