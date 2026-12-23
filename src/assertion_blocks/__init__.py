@@ -12,5 +12,6 @@ __all__ = [
     'assert_cpu_usage_high',
     'assert_memory_usage_high',
     'assert_exact_execution_time',
-    'assert_core_dump_exists'
+    'assert_core_dump_exists',
+    'assert_kernel_error'
 ]
