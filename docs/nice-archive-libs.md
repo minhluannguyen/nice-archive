@@ -605,11 +605,12 @@ Available helpers:
 | `assert_memory_usage_high(machine, command, maximum_memory_usage, expected=True, timeout=90)` | Check that a command is, or is not, killed by an address-space limit. |
 | `assert_exact_execution_time(machine, command, expected_time, repeats=5, tolerance=0.5, timeout=90)` | Check average execution time within a tolerance. |
 | `assert_core_dump_exists(machine, unit_name="backdoor.service", expected_signal=None, repeats=10, repeat_command="", expected=True, timeout=90)` | Find a matching systemd core dump, or check there is none. |
+| `assert_kernel_error(machine, contains=None, expected=True, timeout=120)` | Wait for a kernel error line on the serial console (`BUG:`, `Oops:`, `kernel BUG at`, `general protection fault`, `divide error:`, `invalid opcode:`, `Kernel panic - not syncing`), optionally with `contains` also on the console, or check there is none. Use it for kernel bugs: after a panic the guest has no journal or disk left. |
 
 `expected=False` (or `is_existing=False` for the file helpers) asserts that the
 effect did not happen; use it in the fixed variant with the same helper the
-vulnerable variant uses. Negative checks of logs, screen text and core dumps
-are taken once without waiting, so run them after the trigger has finished.
+vulnerable variant uses. Negative checks of logs, screen text, core dumps and
+kernel errors are taken once without waiting, so run them after the trigger has finished.
 For `assert_file_contains`, the file itself must exist in both modes. For the
 CPU and memory helpers, `expected=False` only requires that the limit did not
 kill the command; assert its exit status separately when it matters. Each
@@ -628,6 +629,7 @@ Use existing cases as models:
 | File write, overwrite, deletion, preservation, RCE evidence | `assert_file_exists`, `assert_file_contains`, `assert_file_size_equals` | zgrep file write, curl removes wrong file, Heartbleed dump size/content |
 | Information disclosure | `assert_file_contains`, optionally `assert_file_size_equals` | Heartbleed, GitLab secret snippet |
 | Service crash or fatal signal | `assert_core_dump_exists`, `assert_service_log_contains` | sysstat double free, TensorFlow FPE, curl SASL crash |
+| Kernel crash (oops, `BUG()`, KASAN, panic) | `assert_kernel_error` | BPF ringbuf overrun (CVE-2024-41009) |
 | Log or request exfiltration | `assert_service_log_contains`, `assert_file_contains` | Early CCS MITM |
 | Browser-executed XSS | Drive a real browser programmatically in headless/non-graphical mode unless visible UI behavior is required; then assert a browser-caused effect with `assert_service_log_contains`, `assert_file_contains`, or, for genuinely graphical cases, `assert_screen_text` | Bleach mutation XSS, Tomcat SSI XSS |
 | Graphical/UI proof | `assert_screen_text` | LibreOffice graphical RCE |
