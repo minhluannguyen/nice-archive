@@ -9,6 +9,7 @@ __all__ = [
     'assert_file_contains',
     'assert_file_exists',
     'assert_file_size_equals',
+    'get_cpu_usage',
     'assert_cpu_usage_high',
     'assert_memory_usage_high',
     'assert_exact_execution_time',
