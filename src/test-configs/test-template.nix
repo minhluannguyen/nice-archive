@@ -127,6 +127,31 @@ let
 
   testScript = if isInteractive then interactiveTestScript else (builtins.readFile testScriptPath);
 
+  # SSH access to the scenario VMs. nixpkgs before NixOS 25.05 has no
+  # sshBackdoor option: add our own SSH service and vsock device there, and
+  # print the SSH commands as the newer test driver does.
+  sshAccess = { options, config, lib, ... }: {
+    config =
+      if options ? sshBackdoor then {
+        sshBackdoor.enable = true;
+      } else {
+        defaults = { config, ... }: {
+          imports = [ ../vm-configs/ssh-backdoor.nix ];
+          virtualisation.qemu.options = [
+            "-device vhost-vsock-pci,guest-cid=${toString (vsockCid config)}"
+          ];
+        };
+        testScript = lib.mkForce (lib.concatStringsSep "\n" (
+          lib.mapAttrsToList
+            (name: node: ''print("    ${name}:  ssh -o User=root vsock/${toString (vsockCid node)}")'')
+            config.nodes
+          ++ [ interactiveTestScript ]
+        ));
+      };
+  };
+  # CIDs 0 to 2 are reserved; node numbers start at 1
+  vsockCid = node: node.virtualisation.test.nodeNumber + 2;
+
   assertionBlocksPkg = ps: import ../assertion_blocks/package.nix {
     pkgs = testPkg;
     pythonPackages = ps;
@@ -142,5 +167,5 @@ in
   } // testPkg.lib.optionalAttrs enableOCR {
     enableOCR = true;
   } // testPkg.lib.optionalAttrs (isInteractive) {
-    interactive.sshBackdoor.enable = true;
+    interactive = sshAccess;
   })

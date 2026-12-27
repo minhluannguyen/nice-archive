@@ -75,6 +75,8 @@ LOG_FILE = "file"
 LOG_NONE = "none"
 LOG_MODES = {LOG_LIVE, LOG_FILE, LOG_NONE}
 SCENARIO_LOCK_ENV = "NICE_ARCHIVE_SCENARIO_LOCK"
+# Seconds for all scenario VMs to boot; GitLab needs 200 to 300
+SCENARIO_BOOT_TIMEOUT = 600
 DEFAULT_SCENARIO_LOCK_PATH = USER_DIR / ".nice-archive-scenario.lock"
 DISABLED_SCENARIO_LOCK_VALUES = {"", "0", "false", "off", "none", "disabled"}
 TEST_DRIVER_READY_TEXT = "additionally exposed symbols:"
@@ -1482,19 +1484,21 @@ def start_scenario_case_unlocked(
             timeout=120,
         )
 
+        child.sendline("test_script()")
+
+        # The test driver prints the SSH commands at startup; with a nixpkgs
+        # older than NixOS 25.05, the scenario script prints them instead.
+        clean_text += "\n" + read_until_clean(
+            child,
+            "INTERACTIVE MODE SETUP COMPLETE. READY FOR INTERACTIVE TESTING.",
+            timeout=SCENARIO_BOOT_TIMEOUT,
+        )
+
         ssh_commands = dict(re.findall(
             r"^\s*([A-Za-z0-9._-]+):\s+(ssh\b[^\r\n]+)$",
             clean_text,
             re.MULTILINE,
         ))
-
-        child.sendline("test_script()")
-
-        read_until_clean(
-            child,
-            "INTERACTIVE MODE SETUP COMPLETE. READY FOR INTERACTIVE TESTING.",
-            timeout=120,
-        )
 
         if len(ssh_commands) == 0:
             raise RuntimeError("Did not find any SSH commands in the output. Maybe there is no VM available?")

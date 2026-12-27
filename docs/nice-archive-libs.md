@@ -217,6 +217,11 @@ All `system` VMs in one generated test must currently share the same
 vulnerable/fixed nixpkgs pair. Use `invariant` for helper machines that do not
 need system-level pinning.
 
+Interactive scenarios also work with pins older than the NixOS 25.05 release,
+whose test framework has no `sshBackdoor` option: the library then adds its own
+SSH service over vsock to each VM. Two such scenarios cannot run at the same
+time, because their VMs would use the same vsock CIDs.
+
 If `variant` is omitted, the generator infers:
 
 - `system` when the VM definition contains vulnerable/fixed nixpkgs pinning;
