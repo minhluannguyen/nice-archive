@@ -12,6 +12,7 @@ for the same purpose. Negative checks are taken once, without waiting.
 
 import inspect
 import json
+import re
 import shlex
 import time
 
@@ -268,4 +269,59 @@ def assert_core_dump_exists(
         f"{'No' if expected else 'Unexpected'} core dump found for unit "
         f"{unit_name} with signal {expected_signal or 'any'} "
         f"after {attempts} attempt(s)"
+    )
+
+
+
+# Lines the kernel prints only when it hits an error: an oops (the x86 die
+# header, "Oops:" or, on older kernels, the trap name), a BUG()/BUG_ON(), a
+# KASAN report ("BUG: KASAN:") or a panic. WARNING: is left out: a WARN_ON()
+# lets the kernel go on, and the kernel also prints "WARNING:" for notices.
+#
+# The text must come right after the kernel timestamp. The console also carries
+# the journal, where a program's line has its name in between:
+# "[    8.950499] sh[1026]: BUG: ...".
+_KERNEL_ERROR = re.compile(
+    r"\[ *\d+\.\d+\](?:\[ *[TC]\d+\])? (?:watchdog: )?"
+    r"(?:BUG:|Oops:|kernel BUG at |general protection fault|divide error:"
+    r"|invalid opcode:|Kernel panic - not syncing)"
+)
+
+
+def assert_kernel_error(machine, contains=None, expected=True, timeout=120):
+    """Check whether the serial console shows a kernel error line.
+
+    contains: text that must also be on the console, e.g. the buggy
+    function's name in the call trace.
+
+    The serial console is read, not dmesg, because after a panic the guest
+    has no shell, journal or disk left.
+    """
+    _banner("assert_kernel_error", expected)
+    assert hasattr(machine, "get_console_log"), (
+        "This test driver has no get_console_log(), which assert_kernel_error needs"
+    )
+
+    def errors():
+        log = machine.get_console_log()
+        if contains and contains not in log:
+            return []
+        return [
+            line.strip()
+            for line in log.splitlines()
+            if _KERNEL_ERROR.match(line)
+        ]
+
+    deadline = time.monotonic() + timeout
+    found = errors()
+    while expected and not found and time.monotonic() < deadline:
+        time.sleep(1)
+        found = errors()
+
+    for line in found[:20]:
+        print(f"Kernel error: {line}")
+    wanted = "kernel error line" + (f" with {contains!r} on the console" if contains else "")
+    assert bool(found) == expected, (
+        f"{'No' if expected else 'Unexpected'} {wanted}"
+        + ("" if expected else f": {found[0]}")
     )
