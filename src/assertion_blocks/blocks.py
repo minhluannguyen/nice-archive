@@ -12,6 +12,7 @@ for the same purpose. Negative checks are taken once, without waiting.
 
 import inspect
 import json
+import re
 import shlex
 import time
 
@@ -276,15 +277,15 @@ def assert_core_dump_exists(
 # header, "Oops:" or, on older kernels, the trap name), a BUG()/BUG_ON(), a
 # KASAN report ("BUG: KASAN:") or a panic. WARNING: is left out: a WARN_ON()
 # lets the kernel go on, and the kernel also prints "WARNING:" for notices.
-_KERNEL_ERROR_STRINGS = [
-    "BUG:",
-    "Oops:",
-    "kernel BUG at ",
-    "general protection fault",
-    "divide error:",
-    "invalid opcode:",
-    "Kernel panic - not syncing",
-]
+#
+# The text must come right after the kernel timestamp. The console also carries
+# the journal, where a program's line has its name in between:
+# "[    8.950499] sh[1026]: BUG: ...".
+_KERNEL_ERROR = re.compile(
+    r"\[ *\d+\.\d+\](?:\[ *[TC]\d+\])? (?:watchdog: )?"
+    r"(?:BUG:|Oops:|kernel BUG at |general protection fault|divide error:"
+    r"|invalid opcode:|Kernel panic - not syncing)"
+)
 
 
 def assert_kernel_error(machine, contains=None, expected=True, timeout=120):
@@ -308,7 +309,7 @@ def assert_kernel_error(machine, contains=None, expected=True, timeout=120):
         return [
             line.strip()
             for line in log.splitlines()
-            if any(s in line for s in _KERNEL_ERROR_STRINGS)
+            if _KERNEL_ERROR.match(line)
         ]
 
     deadline = time.monotonic() + timeout

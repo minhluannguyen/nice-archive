@@ -605,7 +605,7 @@ Available helpers:
 | `assert_memory_usage_high(machine, command, maximum_memory_usage, expected=True, timeout=90)` | Check that a command is, or is not, killed by an address-space limit. |
 | `assert_exact_execution_time(machine, command, expected_time, repeats=5, tolerance=0.5, timeout=90)` | Check average execution time within a tolerance. |
 | `assert_core_dump_exists(machine, unit_name="backdoor.service", expected_signal=None, repeats=10, repeat_command="", expected=True, timeout=90)` | Find a matching systemd core dump, or check there is none. |
-| `assert_kernel_error(machine, contains=None, expected=True, timeout=120)` | Wait for a kernel error line on the serial console (`BUG:`, `Oops:`, `kernel BUG at`, `general protection fault`, `divide error:`, `invalid opcode:`, `Kernel panic - not syncing`), optionally with `contains` also on the console, or check there is none. Use it for kernel bugs: after a panic the guest has no journal or disk left. |
+| `assert_kernel_error(machine, contains=None, expected=True, timeout=120)` | Wait for a kernel error line on the serial console (`BUG:`, `Oops:`, `kernel BUG at`, `general protection fault`, `divide error:`, `invalid opcode:`, `Kernel panic - not syncing`) printed by the kernel itself, not by a program, optionally with `contains` also on the console, or check there is none. Use it for kernel bugs: after a panic the guest has no journal or disk left. |
 
 `expected=False` (or `is_existing=False` for the file helpers) asserts that the
 effect did not happen; use it in the fixed variant with the same helper the
