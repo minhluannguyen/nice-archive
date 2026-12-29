@@ -619,8 +619,11 @@ kill the command; assert its exit status separately when it matters. With
 CPU time is counted from when the assertion starts, so the service's own
 startup is not included. Work that ended before the assertion is not counted
 either: if the exploit is short, read `get_cpu_usage` before the trigger and
-pass it as `since`. `MemoryPeak` always includes the startup, so pick a memory
-limit well above normal use.
+pass it as `since`. `MemoryPeak` is the highest value since the unit started,
+including its startup, so pick a memory limit well above normal use. Run the
+check with `expected=False` before the trigger to show that normal use stays
+below the limit, and wait for the trigger to finish before a final
+`expected=False` check.
 With `expected=False` they keep reading until the unit is idle (for memory,
 until the peak stops growing) or, for CPU, for twice `maximum_cpu_time_usage`
 seconds, and they fail if the unit is not running. Each
