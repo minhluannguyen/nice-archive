@@ -142,7 +142,9 @@ def assert_file_size_equals(
     )
 
 
-def _assert_killed_by_limit(machine, limit, command, kill_statuses, expected, timeout):
+def _assert_command_killed_by_limit(
+    machine, limit, command, kill_statuses, expected, timeout
+):
     status, output = machine.execute(f"prlimit {limit} {command}", timeout=timeout)
     print((status, output))
 
@@ -153,12 +155,108 @@ def _assert_killed_by_limit(machine, limit, command, kill_statuses, expected, ti
     )
 
 
-def assert_cpu_usage_high(
-    machine, command, maximum_cpu_time_usage, expected=True, timeout=90
+def _read_unit_usage(machine, unit, prop):
+    # The value is "[not set]" while the unit is off.
+    output = machine.succeed(
+        f"systemctl show -p ActiveState -p {prop} {shlex.quote(unit)}", timeout=10
+    )
+    state = dict(line.split("=", 1) for line in output.splitlines() if "=" in line)
+    value = state.get(prop, "")
+    return state.get("ActiveState"), int(value) if value.isdigit() else None
+
+
+def _assert_unit_usage_above(
+    machine, unit, prop, limit, expected, timeout, idle_delta, baseline=0, window=None
 ):
-    """Check whether a command exceeds maximum CPU time usage."""
+    # Poll the unit's accounting value, minus the baseline (None: the first
+    # value read). Stop when it goes above the limit or the unit is not
+    # running. A negative check also stops when the unit is idle (grew by at
+    # most idle_delta since the last read) or after window seconds. timeout
+    # bounds both.
+    if not expected and window is not None:
+        timeout = min(timeout, window)
+    deadline = time.time() + timeout
+    total = usage = None
+    while True:
+        previous = total
+        active_state, total = _read_unit_usage(machine, unit, prop)
+        if total is None:
+            usage = None
+        else:
+            if baseline is None:
+                baseline = total
+            elif total < baseline:
+                baseline = 0  # the unit restarted, which resets the counter
+            usage = total - baseline
+        above = usage is not None and usage > limit
+        running = active_state == "active"
+        idle = None not in (previous, total) and 0 <= total - previous <= idle_delta
+        if above or not running or (not expected and idle):
+            break
+        if time.time() >= deadline:
+            break
+        time.sleep(1)
+    print(
+        f"{unit} {prop}={total}, counted {usage}, limit {limit}, "
+        f"ActiveState={active_state}"
+    )
+
+    assert expected or running, f"{unit} is not running ({active_state})"
+    assert usage is not None, f"{unit} has no {prop} ({active_state})"
+    assert above == expected, (
+        f"{unit} used {usage} of {prop}, {'not ' if expected else ''}above {limit}"
+    )
+
+
+def get_cpu_usage(machine, unit):
+    """Return the CPU time in seconds that a systemd unit has used since it started.
+
+    Read it before the trigger and pass it to assert_cpu_usage_high as since.
+    """
+    active_state, usage = _read_unit_usage(machine, unit, "CPUUsageNSec")
+    assert usage is not None, f"{unit} has no CPUUsageNSec ({active_state})"
+    return usage / 1_000_000_000
+
+
+def assert_cpu_usage_high(
+    machine,
+    command=None,
+    maximum_cpu_time_usage="5",
+    expected=True,
+    timeout=90,
+    *,
+    unit=None,
+    since=None,
+):
+    """Check whether a command or a systemd unit exceeds maximum CPU time usage.
+
+    With command, the command runs under prlimit and must be killed by the
+    limit (seconds). With unit, the CPU time that the unit uses from now on
+    must go above the limit within timeout; with expected=False it must stay
+    below the limit until the unit is idle, or for twice the limit in seconds.
+
+    To count from an earlier point, such as before the trigger, pass the value
+    that get_cpu_usage returned there as since.
+    """
     _banner("assert_cpu_usage_high", expected)
-    _assert_killed_by_limit(
+    assert (command is None) != (unit is None), "Pass either command or unit"
+    assert since is None or unit is not None, "since needs unit"
+    if unit is not None:
+        limit_ns = int(float(maximum_cpu_time_usage) * 1_000_000_000)
+        _assert_unit_usage_above(
+            machine,
+            unit,
+            "CPUUsageNSec",
+            limit_ns,
+            expected,
+            timeout,
+            idle_delta=100_000_000,  # 0.1 s of CPU between reads
+            baseline=None if since is None else int(since * 1_000_000_000),
+            # A service that stays busy goes above the limit in this time.
+            window=2 * float(maximum_cpu_time_usage),
+        )
+        return
+    _assert_command_killed_by_limit(
         machine,
         f"--cpu={maximum_cpu_time_usage}",
         command,
@@ -169,11 +267,36 @@ def assert_cpu_usage_high(
 
 
 def assert_memory_usage_high(
-    machine, command, maximum_memory_usage, expected=True, timeout=90
+    machine,
+    command=None,
+    maximum_memory_usage=None,
+    expected=True,
+    timeout=90,
+    *,
+    unit=None,
 ):
-    """Check whether a command exceeds maximum memory usage."""
+    """Check whether a command or a systemd unit exceeds maximum memory usage.
+
+    With command, the command runs under prlimit and must be killed by the
+    address-space limit (bytes). With unit, the unit's MemoryPeak (bytes,
+    systemd 255 or later) must go above the limit within timeout; with
+    expected=False it must stay below the limit until the peak stops growing.
+    """
     _banner("assert_memory_usage_high", expected)
-    _assert_killed_by_limit(
+    assert (command is None) != (unit is None), "Pass either command or unit"
+    assert maximum_memory_usage is not None, "Pass maximum_memory_usage"
+    if unit is not None:
+        _assert_unit_usage_above(
+            machine,
+            unit,
+            "MemoryPeak",
+            int(maximum_memory_usage),
+            expected,
+            timeout,
+            idle_delta=0,
+        )
+        return
+    _assert_command_killed_by_limit(
         machine,
         f"--as={maximum_memory_usage}",
         command,

@@ -606,8 +606,9 @@ Available helpers:
 | `assert_file_exists(machine, file_path, is_existing=True, timeout=90)` | Check that a path exists or remains absent. |
 | `assert_file_contains(machine, file_path, content, is_existing=True, timeout=90)` | Check that an existing file contains or omits text. |
 | `assert_file_size_equals(machine, file_path, expected_size, expected=True, timeout=90)` | Check that a file size in bytes equals, or differs from, `expected_size`. |
-| `assert_cpu_usage_high(machine, command, maximum_cpu_time_usage, expected=True, timeout=90)` | Check that a command is, or is not, killed by a CPU-time limit. |
-| `assert_memory_usage_high(machine, command, maximum_memory_usage, expected=True, timeout=90)` | Check that a command is, or is not, killed by an address-space limit. |
+| `assert_cpu_usage_high(machine, command, maximum_cpu_time_usage="5", expected=True, timeout=90, unit=None, since=None)` | Check that a command is, or is not, killed by a CPU-time limit (seconds). With `unit` instead of `command`, check that the CPU time a systemd unit uses from now on, or from `since`, goes, or does not go, above the limit. |
+| `get_cpu_usage(machine, unit)` | Return the CPU time (seconds) that a systemd unit has used since it started, to pass as `since`. |
+| `assert_memory_usage_high(machine, command, maximum_memory_usage, expected=True, timeout=90, unit=None)` | Check that a command is, or is not, killed by an address-space limit (bytes). With `unit` instead of `command`, check that a systemd unit's peak memory goes, or does not go, above the limit. |
 | `assert_exact_execution_time(machine, command, expected_time, repeats=5, tolerance=0.5, timeout=90)` | Check average execution time within a tolerance. |
 | `assert_core_dump_exists(machine, unit_name="backdoor.service", expected_signal=None, repeats=10, repeat_command="", expected=True, timeout=90)` | Find a matching systemd core dump, or check there is none. |
 | `assert_kernel_error(machine, contains=None, expected=True, timeout=120)` | Wait for a kernel error line on the serial console (`BUG:`, `Oops:`, `kernel BUG at`, `general protection fault`, `divide error:`, `invalid opcode:`, `Kernel panic - not syncing`) printed by the kernel itself, not by a program, optionally with `contains` also on the console, or check there is none. Use it for kernel bugs: after a panic the guest has no journal or disk left. |
@@ -618,7 +619,20 @@ vulnerable variant uses. Negative checks of logs, screen text, core dumps and
 kernel errors are taken once without waiting, so run them after the trigger has finished.
 For `assert_file_contains`, the file itself must exist in both modes. For the
 CPU and memory helpers, `expected=False` only requires that the limit did not
-kill the command; assert its exit status separately when it matters. Each
+kill the command; assert its exit status separately when it matters. With
+`unit`, the helpers read the unit's `CPUUsageNSec` or `MemoryPeak` (systemd
+255 or later) and need no limit in the unit.
+CPU time is counted from when the assertion starts, so the service's own
+startup is not included. Work that ended before the assertion is not counted
+either: if the exploit is short, read `get_cpu_usage` before the trigger and
+pass it as `since`. `MemoryPeak` is the highest value since the unit started,
+including its startup, so pick a memory limit well above normal use. Run the
+check with `expected=False` before the trigger to show that normal use stays
+below the limit, and wait for the trigger to finish before a final
+`expected=False` check.
+With `expected=False` they keep reading until the unit is idle (for memory,
+until the peak stops growing) or, for CPU, for twice `maximum_cpu_time_usage`
+seconds, and they fail if the unit is not running. Each
 helper passes its `timeout` to the underlying NixOS test-driver operation; the
 LLM workflow's hard command and test limits still apply independently.
 
@@ -663,6 +677,20 @@ ab.assert_cpu_usage_high(
     maximum_cpu_time_usage="30",
     timeout=90,
 )
+```
+
+For a service that the exploit keeps busy, pass its unit instead of a command:
+
+```python
+ab.assert_cpu_usage_high(server, unit="app.service")
+```
+
+To count from before the trigger:
+
+```python
+before = ab.get_cpu_usage(server, "app.service")
+# ... trigger ...
+ab.assert_cpu_usage_high(server, unit="app.service", since=before)
 ```
 
 ### File write/delete example
