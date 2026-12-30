@@ -60,6 +60,11 @@ The fragments below use these variables. Replace placeholders, check the
 builder API in the pinned nixpkgs revision, and use `pkgs.fetchurl` for a
 hashed registry tarball.
 
+To keep a git source buildable if the upstream repository disappears, use
+[`nice-archive-lib.fetchGitWithSWH`](../nice-archive-libs.md#fetchgitwithswh) instead of
+`pkgs.fetchFromGitHub`. It falls back to Software Heritage. Its hash can differ
+from `fetchFromGitHub`'s.
+
 ## JavaScript and TypeScript: npm
 
 Requires upstream `package.json` and `package-lock.json`:
